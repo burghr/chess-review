@@ -155,7 +155,9 @@ CREATE INDEX IF NOT EXISTS idx_chat_thread
 
 def connect(path=DEFAULT_DB, timeout=30.0):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    conn = sqlite3.connect(path, timeout=timeout)
+    # FastAPI can open, use, and close one request's connection on different
+    # threads. Each connection still has one user at a time, so this is safe.
+    conn = sqlite3.connect(path, timeout=timeout, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     # WAL plus a busy timeout is what lets the web requests read while the

@@ -219,6 +219,12 @@ def api_trend(conn=Depends(get_conn), f=Depends(get_filters),
     return {"rows": stats.trend(conn, f, bucket=bucket)}
 
 
+@app.get("/api/progress")
+def api_progress(conn=Depends(get_conn), f=Depends(get_filters),
+                 window: int = Query(20, ge=1, le=500)):
+    return stats.progress(conn, f, window=window)
+
+
 @app.get("/api/games")
 def api_games(conn=Depends(get_conn), f=Depends(get_filters), limit: int = 50,
               offset: int = 0, result: str | None = None,

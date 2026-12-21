@@ -207,11 +207,13 @@ def trend(conn, f, console: Console, bucket="month"):
         return
     t = _table(f"By {bucket}", bucket.capitalize(), ("Games", "right"),
                ("W-L-D", "right"), ("Score", "right"), ("Avg rating", "right"),
-               ("ACPL", "right"), ("Accuracy", "right"))
+               ("ACPL", "right"), ("Blunders / game", "right"),
+               ("Accuracy", "right"))
     for row in rows:
         t.add_row(row["bucket"], str(row["games"]), _wld(row),
                   f"{_fmt(row['score'])}%", _fmt(row["rating"], ".0f"),
-                  _fmt(row["acpl"]), _fmt(row["accuracy"]))
+                  _fmt(row["acpl"]), _fmt(row["blunders_per_game"], ".2f"),
+                  _fmt(row["accuracy"]))
     console.print(t)
 
 

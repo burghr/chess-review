@@ -38,6 +38,13 @@ OPP_ORDER = ["150+ below you", "50-150 below", "within 50", "50-150 above",
              "150+ above you"]
 
 
+# Blunders by the tracked player in one row of `games`. The unary plus keeps
+# SQLite off the (is_player, judgment) index, which would read every blunder in
+# the database again for each game. The primary key reads only that game.
+GAME_BLUNDERS = """(SELECT COUNT(*) FROM moves m WHERE m.game_uuid = games.uuid
+    AND +m.is_player = 1 AND +m.judgment = 'blunder')"""
+
+
 class Filters:
     """Shared WHERE-clause builder so every report honours the same flags."""
 
@@ -125,14 +132,12 @@ def summary(conn, f):
     ).fetchone()
     totals = dict(totals)
 
-    blunders_per_game = conn.execute(
-        f"""SELECT COUNT(*) * 1.0 / NULLIF(COUNT(DISTINCT g.uuid), 0) v
-            FROM moves m JOIN games g ON g.uuid = m.game_uuid
-            WHERE {f.where(alias='g', analyzed_only=True)[0]}
-              AND m.is_player = 1 AND m.judgment = 'blunder'""",
-        f.where(alias="g", analyzed_only=True)[1],
-    ).fetchone()
-    totals["blunders_per_game"] = blunders_per_game["v"] if blunders_per_game else None
+    # Averaged over every analyzed game, so a clean game counts as zero.
+    analyzed_where, analyzed_params = f.where(analyzed_only=True)
+    totals["blunders_per_game"] = conn.execute(
+        f"SELECT AVG({GAME_BLUNDERS}) v FROM games WHERE {analyzed_where}",
+        analyzed_params,
+    ).fetchone()["v"]
 
     def group(col):
         return _rows(conn.execute(
@@ -342,10 +347,49 @@ def trend(conn, f, bucket="month"):
         f"""SELECT strftime('{fmt}', played_at, 'unixepoch') bucket, COUNT(*) games,
                    SUM(result='win') wins, SUM(result='loss') losses,
                    SUM(result='draw') draws, {SCORE} score, AVG(my_acpl) acpl,
-                   AVG(my_accuracy) accuracy, AVG(my_rating) rating
+                   AVG(my_accuracy) accuracy, AVG(my_rating) rating,
+                   AVG(CASE WHEN analyzed_at IS NOT NULL
+                       THEN {GAME_BLUNDERS} END) blunders_per_game
             FROM games WHERE {where} GROUP BY bucket ORDER BY bucket""",
         params,
     ))
+
+
+def progress(conn, f, window=20):
+    """ACPL and blunders for each analyzed game, oldest first.
+
+    Single games are noisy, so each point also has the average over the last
+    `window` games. The average starts at game 5 (or at `window`, if smaller).
+    `recent` and `previous` compare the last `window` games with the same
+    number of games before them. `previous` is None without enough games.
+    """
+    where, params = f.where(analyzed_only=True)
+    rows = _rows(conn.execute(
+        f"""SELECT uuid, played_at, time_class, color, result, opening,
+                   my_acpl acpl, {GAME_BLUNDERS} blunders
+            FROM games WHERE {where} AND my_acpl IS NOT NULL
+            ORDER BY played_at, uuid""",
+        params,
+    ))
+
+    def average(chunk):
+        return {"games": len(chunk),
+                "acpl": sum(r["acpl"] for r in chunk) / len(chunk),
+                "blunders": sum(r["blunders"] for r in chunk) / len(chunk)}
+
+    for i, row in enumerate(rows):
+        chunk = rows[max(0, i + 1 - window):i + 1]
+        avg = average(chunk) if len(chunk) >= min(5, window) else None
+        row["acpl_avg"] = avg["acpl"] if avg else None
+        row["blunders_avg"] = avg["blunders"] if avg else None
+
+    return {
+        "window": window,
+        "games": rows,
+        "recent": average(rows[-window:]) if rows else None,
+        "previous": (average(rows[-2 * window:-window])
+                     if len(rows) >= 2 * window else None),
+    }
 
 
 def games(conn, f, limit=50, offset=0, result=None, analyzed=None):

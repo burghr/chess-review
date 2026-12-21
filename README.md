@@ -30,8 +30,10 @@ activate.
 ```
 
 Sync and analyze run as background jobs from the header buttons, and a scheduler
-fires a sync every hour on its own. Everything the CLI reports is on one of five
-tabs: Overview, Mistakes, Openings, Blunders, Games. The Blunders tab draws each
+fires a sync every hour on its own. Everything the CLI reports is on one of six
+tabs: Overview, Progress, Mistakes, Openings, Blunders, Games. The Progress tab
+plots blunders and ACPL for each game with a 20-game average, so you can see
+whether they are falling. The Blunders tab draws each
 position on a board with your move highlighted in yellow and the engine's in
 green, and clicking any game opens a win-probability graph you can scrub to walk
 the position move by move.
@@ -111,7 +113,7 @@ hour for 1,000 blitz games.
 | `blunders` | The specific worst moves, with the better move and a FEN |
 | `sessions` | Do you get worse the longer you sit down for |
 | `opponents` | How you score against stronger and weaker players |
-| `trend` | Score, rating, and accuracy month by month |
+| `trend` | Score, rating, ACPL, blunders per game, and accuracy month by month |
 
 Every report takes the same filters:
 

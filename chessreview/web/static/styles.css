@@ -292,6 +292,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chart text.serieslabel { font-size: 11px; font-weight: 600; }
 .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .marker { stroke: var(--surface-1); stroke-width: 2; }
+.chart .gamedot { fill: var(--text-muted); opacity: 0.4; }
+.chart .gamedot.on { fill: var(--series-1); opacity: 1; }
 .crosshair { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
 
 .tooltip {

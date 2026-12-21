@@ -214,6 +214,96 @@ function lineChart(opts) {
   return wrap;
 }
 
+/* One dot per game with the rolling average drawn over it. The x axis is game
+   order, not calendar time, so a break from chess does not leave a gap. */
+function gameTrendChart(opts) {
+  const { games, value, average, window: size, label, format } = opts;
+  const W = 820, H = 300, pad = { l: 48, r: 20, t: 14, b: 26 };
+  const top = Math.max(...games.map(value), 1) * 1.08;
+  const X = (i) => pad.l + (games.length === 1 ? 0.5 : i / (games.length - 1)) * (W - pad.l - pad.r);
+  const Y = (v) => pad.t + (1 - v / top) * (H - pad.t - pad.b);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label} per game` });
+
+  // Whole-number steps, so the blunder axis never repeats a rounded label.
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((n) => top / n <= 6) || 1000;
+  for (let v = 0; v <= top; v += step) {
+    svg.append(s("line", { class: v ? "gridline" : "axisline", x1: pad.l, x2: W - pad.r, y1: Y(v), y2: Y(v) }));
+    svg.append(s("text", { x: pad.l - 8, y: Y(v) + 4, "text-anchor": "end" }, document.createTextNode(String(v))));
+  }
+  const ticks = Math.min(5, games.length);
+  for (let i = 0; i < ticks; i++) {
+    const idx = Math.round((i / Math.max(1, ticks - 1)) * (games.length - 1));
+    svg.append(s("text", {
+      x: X(idx), y: H - 8,
+      "text-anchor": ticks === 1 ? "middle" : i === 0 ? "start" : i === ticks - 1 ? "end" : "middle",
+    }, document.createTextNode(date(games[idx].played_at))));
+  }
+
+  const dots = games.map((g, i) => s("circle", { class: "gamedot", cx: X(i), cy: Y(value(g)), r: 3 }));
+  svg.append(...dots);
+  const line = games.map((g, i) => [i, average(g)]).filter(([, v]) => v !== null);
+  if (line.length > 1) {
+    svg.append(s("path", {
+      class: "line", stroke: "var(--series-1)",
+      d: line.map(([i, v], n) => `${n ? "L" : "M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(" "),
+    }));
+  }
+
+  const cross = s("line", { class: "crosshair", y1: pad.t, y2: H - pad.b, style: "display:none" });
+  const hit = s("rect", {
+    x: pad.l, y: pad.t, width: W - pad.l - pad.r, height: H - pad.t - pad.b,
+    fill: "transparent", style: "cursor:pointer",
+  });
+  svg.append(cross, hit);
+  const tip = h("div", { class: "tooltip", style: "display:none" });
+  const wrap = h("div", { class: "chart" }, svg, tip);
+
+  const nearest = (ev) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((ev.clientX - box.left) / box.width) * W;
+    const ratio = (px - pad.l) / (W - pad.l - pad.r);
+    return Math.max(0, Math.min(games.length - 1, Math.round(ratio * (games.length - 1))));
+  };
+  let active = null;
+  const clear = () => {
+    if (active !== null) dots[active].classList.remove("on");
+    active = null;
+    cross.style.display = "none";
+    tip.style.display = "none";
+  };
+  hit.addEventListener("mousemove", (ev) => {
+    const idx = nearest(ev);
+    if (idx === active) return;
+    clear();
+    active = idx;
+    const g = games[idx];
+    dots[idx].classList.add("on");
+    cross.setAttribute("x1", X(idx));
+    cross.setAttribute("x2", X(idx));
+    cross.style.display = "";
+    fill(tip,
+      h("div", { class: "k" }, `${date(g.played_at)} · ${g.time_class || "?"} · ${g.result}`),
+      h("div", { class: "k", style: "margin-bottom:4px" }, (g.opening || "unknown opening").slice(0, 40)),
+      h("div", {}, h("span", { class: "k" }, `${label} `), h("b", {}, int(value(g)))),
+      average(g) === null ? null
+        : h("div", {}, h("span", { class: "k" }, `${size}-game average `), h("b", {}, format(average(g)))));
+    tip.style.display = "";
+    const width = wrap.getBoundingClientRect().width;
+    const at = (X(idx) / W) * width;
+    // Flip to the left of the crosshair rather than cover it near the edge.
+    const left = at + 12 + tip.offsetWidth > width ? at - 12 - tip.offsetWidth : at + 12;
+    tip.style.left = Math.max(0, left) + "px";
+    tip.style.top = "8px";
+  });
+  hit.addEventListener("mouseleave", clear);
+  hit.addEventListener("click", (ev) => openGame(games[nearest(ev)].uuid));
+
+  wrap.append(h("div", { class: "legend" },
+    h("span", {}, h("i", { style: "background:var(--text-muted);opacity:0.6;border-radius:50%" }), "one game"),
+    h("span", {}, h("i", { style: "background:var(--series-1)" }), `average of the last ${size} games`)));
+  return wrap;
+}
+
 /* Horizontal bars. Magnitude against a common baseline, one hue. */
 function hbars(rows, opts) {
   const { label, value, format = num, sub, color = "var(--series-1)", max } = opts || {};
@@ -441,6 +531,59 @@ async function renderOverview(view) {
   view.append(grid);
 }
 
+async function renderProgress(view) {
+  const params = filterParams();
+  const [data, trend] = await Promise.all([
+    api("/api/progress", params),
+    api("/api/trend", { ...params, bucket: "month" }),
+  ]);
+  view.replaceChildren();
+  const { games, recent, previous, window: size } = data;
+  if (!games.length) {
+    view.append(h("div", { class: "empty" },
+      "No analyzed games match these filters. Hit Analyze and come back."));
+    return;
+  }
+
+  const change = (key, digits) => {
+    if (!previous) return `needs ${size * 2} games to compare`;
+    const now = Number(recent[key].toFixed(digits));
+    const before = Number(previous[key].toFixed(digits));
+    // Under 5% is noise at this sample size, so do not call it a trend.
+    if (Math.abs(now - before) <= before * 0.05) {
+      return `about the same, was ${before.toFixed(digits)} in the ${size} games before`;
+    }
+    const better = now < before;
+    return h("span", { style: `color:var(${better ? "--good" : "--critical"})` },
+      `${better ? "▼ better" : "▲ worse"}, was ${before.toFixed(digits)} in the ${size} games before`);
+  };
+  view.append(h("div", { class: "kpis", style: "margin-bottom:16px" },
+    kpi(`ACPL, last ${recent.games} games`, num(recent.acpl, 1), change("acpl", 1)),
+    kpi(`Blunders / game, last ${recent.games} games`, num(recent.blunders, 2), change("blunders", 2)),
+    kpi("Analyzed games", int(games.length), "with these filters")));
+
+  const note = "Lower is better. Games are in the order you played them. Click a game to open it.";
+  view.append(h("div", { class: "grid" },
+    h("div", { class: "col-6" }, card("Blunders per game", note, gameTrendChart({
+      games, window: size, label: "Blunders",
+      value: (g) => g.blunders, average: (g) => g.blunders_avg, format: (v) => num(v, 2),
+    }))),
+    h("div", { class: "col-6" }, card("ACPL per game", note, gameTrendChart({
+      games, window: size, label: "ACPL",
+      value: (g) => g.acpl, average: (g) => g.acpl_avg, format: (v) => num(v, 1),
+    }))),
+    h("div", { class: "col-12" }, card("By month",
+      "ACPL and blunders are averages over the analyzed games in the month.",
+      table([
+        { title: "Month", render: (r) => r.bucket },
+        { title: "Games", num: true, render: (r) => r.games },
+        { title: "Blunders / game", num: true, render: (r) => num(r.blunders_per_game, 2) },
+        { title: "ACPL", num: true, render: (r) => num(r.acpl, 1) },
+        { title: "Accuracy", num: true, render: (r) => pct(r.accuracy) },
+        { title: "Score", num: true, render: (r) => pct(r.score, 0) },
+      ], [...trend.rows].reverse())))));
+}
+
 async function renderMistakes(view) {
   const params = filterParams();
   const [mq, clock, sessions, opponents] = await Promise.all([
@@ -613,6 +756,7 @@ async function renderGames(view) {
 
 const TABS = {
   overview: renderOverview,
+  progress: renderProgress,
   mistakes: renderMistakes,
   openings: renderOpenings,
   blunders: renderBlunders,
