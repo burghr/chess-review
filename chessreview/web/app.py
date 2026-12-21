@@ -57,6 +57,19 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="chess-review", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def revalidate_frontend(request, call_next):
+    """Make browsers check for a new page, script, and styles on each load.
+
+    Without this header a browser can pair a new index.html with an old app.js
+    after a deploy. An unchanged file still costs only a 304.
+    """
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def get_conn():
     conn = db.connect(settings.db_path)
     try:
