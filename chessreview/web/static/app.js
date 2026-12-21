@@ -215,22 +215,27 @@ function lineChart(opts) {
 }
 
 /* One dot per game with the rolling average drawn over it. The x axis is game
-   order, not calendar time, so a break from chess does not leave a gap. */
+   order, not calendar time, so a break from chess does not leave a gap.
+   Leave out `value` for rates that a single game does not have: that draws the
+   line alone, and `detail` says what happened in the game under the cursor. */
 function gameTrendChart(opts) {
-  const { games, value, average, window: size, label, format } = opts;
-  const W = 820, H = 300, pad = { l: 48, r: 20, t: 14, b: 26 };
-  const top = Math.max(...games.map(value), 1) * 1.08;
+  const { games, value, average, window: size, label, format, detail } = opts;
+  // Text scales with the drawing, so a narrow card needs a narrower drawing.
+  const W = opts.narrow ? 460 : 820, H = opts.narrow ? 240 : 300;
+  const pad = { l: 48, r: 20, t: 14, b: 26 };
+  const peak = Math.max(...games.map(value || average));
+  const top = (value ? Math.max(peak, 1) : peak || 1) * 1.08;
   const X = (i) => pad.l + (games.length === 1 ? 0.5 : i / (games.length - 1)) * (W - pad.l - pad.r);
   const Y = (v) => pad.t + (1 - v / top) * (H - pad.t - pad.b);
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label} per game` });
 
-  // Whole-number steps, so the blunder axis never repeats a rounded label.
-  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((n) => top / n <= 6) || 1000;
+  // Whole-number steps for counts, so the axis never repeats a rounded label.
+  const step = [...(value ? [] : [0.05, 0.1, 0.2, 0.5]), 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((n) => top / n <= 6) || 1000;
   for (let v = 0; v <= top; v += step) {
     svg.append(s("line", { class: v ? "gridline" : "axisline", x1: pad.l, x2: W - pad.r, y1: Y(v), y2: Y(v) }));
-    svg.append(s("text", { x: pad.l - 8, y: Y(v) + 4, "text-anchor": "end" }, document.createTextNode(String(v))));
+    svg.append(s("text", { x: pad.l - 8, y: Y(v) + 4, "text-anchor": "end" }, document.createTextNode(value ? String(v) : format(v))));
   }
-  const ticks = Math.min(5, games.length);
+  const ticks = Math.min(value ? 5 : 3, games.length);
   for (let i = 0; i < ticks; i++) {
     const idx = Math.round((i / Math.max(1, ticks - 1)) * (games.length - 1));
     svg.append(s("text", {
@@ -239,7 +244,7 @@ function gameTrendChart(opts) {
     }, document.createTextNode(date(games[idx].played_at))));
   }
 
-  const dots = games.map((g, i) => s("circle", { class: "gamedot", cx: X(i), cy: Y(value(g)), r: 3 }));
+  const dots = !value ? [] : games.map((g, i) => s("circle", { class: "gamedot", cx: X(i), cy: Y(value(g)), r: 3 }));
   svg.append(...dots);
   const line = games.map((g, i) => [i, average(g)]).filter(([, v]) => v !== null);
   if (line.length > 1) {
@@ -266,7 +271,7 @@ function gameTrendChart(opts) {
   };
   let active = null;
   const clear = () => {
-    if (active !== null) dots[active].classList.remove("on");
+    if (active !== null && value) dots[active].classList.remove("on");
     active = null;
     cross.style.display = "none";
     tip.style.display = "none";
@@ -277,16 +282,17 @@ function gameTrendChart(opts) {
     clear();
     active = idx;
     const g = games[idx];
-    dots[idx].classList.add("on");
+    if (value) dots[idx].classList.add("on");
     cross.setAttribute("x1", X(idx));
     cross.setAttribute("x2", X(idx));
     cross.style.display = "";
     fill(tip,
       h("div", { class: "k" }, `${date(g.played_at)} · ${g.time_class || "?"} · ${g.result}`),
       h("div", { class: "k", style: "margin-bottom:4px" }, (g.opening || "unknown opening").slice(0, 40)),
-      h("div", {}, h("span", { class: "k" }, `${label} `), h("b", {}, int(value(g)))),
+      value ? h("div", {}, h("span", { class: "k" }, `${label} `), h("b", {}, int(value(g))))
+        : h("div", {}, detail(g)),
       average(g) === null ? null
-        : h("div", {}, h("span", { class: "k" }, `${size}-game average `), h("b", {}, format(average(g)))));
+        : h("div", {}, h("span", { class: "k" }, `${size}-game ${value ? "average" : "rate"} `), h("b", {}, format(average(g)))));
     tip.style.display = "";
     const width = wrap.getBoundingClientRect().width;
     const at = (X(idx) / W) * width;
@@ -299,8 +305,8 @@ function gameTrendChart(opts) {
   hit.addEventListener("click", (ev) => openGame(games[nearest(ev)].uuid));
 
   wrap.append(h("div", { class: "legend" },
-    h("span", {}, h("i", { style: "background:var(--text-muted);opacity:0.6;border-radius:50%" }), "one game"),
-    h("span", {}, h("i", { style: "background:var(--series-1)" }), `average of the last ${size} games`)));
+    value ? h("span", {}, h("i", { style: "background:var(--text-muted);opacity:0.6;border-radius:50%" }), "one game") : null,
+    h("span", {}, h("i", { style: "background:var(--series-1)" }), `${value ? "average of" : "rate over"} the last ${size} games`)));
   return wrap;
 }
 
@@ -353,7 +359,17 @@ function card(title, note, ...body) {
 
 /* ------------------------------------------------------------- chessboard */
 
-const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+/* Drawn pieces, not the Unicode chess characters: every device sizes those
+   differently, and iOS turns the pawn into an emoji that is always black. */
+const PIECE_NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+
+function pieceIcon(piece) {
+  const kind = piece.toLowerCase(), white = piece !== kind;
+  return s("svg", {
+    class: "piece", viewBox: "0 0 45 45", role: "img",
+    "aria-label": `${white ? "white" : "black"} ${PIECE_NAMES[kind]}`,
+  }, s("use", { href: `/static/pieces.svg?v=1#${white ? "w" : "b"}${kind}` }));
+}
 
 /* Square name -> position on screen, in units of one square, honouring flip.
    Not flipped, a8 is the top-left cell; flipped, a1 is the top-right. */
@@ -421,9 +437,7 @@ function board(fen, opts) {
       if (highlight2.includes(square)) classes.push("hl2");
       const cell = h("div", { class: classes.join(" ").trim(), title: square });
       if (piece) {
-        cell.append(h("span", {
-          class: piece === piece.toUpperCase() ? "piece-w" : "piece-b",
-        }, GLYPH[piece.toLowerCase()]));
+        cell.append(pieceIcon(piece));
       }
       grid.append(cell);
     });
@@ -582,6 +596,133 @@ async function renderProgress(view) {
         { title: "Accuracy", num: true, render: (r) => pct(r.accuracy) },
         { title: "Score", num: true, render: (r) => pct(r.score, 0) },
       ], [...trend.rows].reverse())))));
+}
+
+/* What each list on the Giveaways tab shows, and how its cards read. */
+const GIVEAWAYS = {
+  wins: {
+    title: "Thrown wins",
+    note: "Your last move from a winning position, in games you did not win. Games lost only on time are not here.",
+    tag: (r) => `${num(r.winp_before, 0)}% → ${num(r.winp_after, 0)}%`,
+  },
+  replies: {
+    title: "Missed punishments",
+    note: "Your opponent had just made a mistake (red arrow), and your reply was a blunder. Find the move that punishes it.",
+    tag: (r) => `-${num(r.winp_loss, 0)}% win`,
+  },
+  mates: {
+    title: "Missed mates",
+    note: "You had a forced mate in 3 or less, and your move let it go.",
+    tag: (r) => `mate in ${r.mate_before}`,
+  },
+};
+
+/* The answer stays hidden until asked for, so the card works as a puzzle. */
+function practiceCard(r, kind) {
+  const dots = r.side === "black" ? "..." : ".";
+  const boardBox = h("div", {});
+  const answer = h("div", { class: "moves" });
+  const draw = (shown) => {
+    const opp = kind === "replies" && r.opp_uci && !shown
+      ? [{ from: r.opp_uci.slice(0, 2), to: r.opp_uci.slice(2, 4), color: "var(--critical)" }] : [];
+    fill(boardBox, board(r.fen_before, {
+      flip: r.color === "black",
+      highlight: shown ? squaresOf(r.uci) : [],
+      highlight2: shown ? squaresOf(r.best_uci) : [],
+      arrows: shown ? moveArrows(r.uci, r.best_uci) : opp,
+    }));
+    fill(answer, shown
+      ? [h("span", {}, "played ", h("span", { class: "played" }, r.san)),
+         h("span", {}, "better ", h("span", { class: "best" }, r.best_san || "?"))]
+      : h("button", { onclick: () => draw(true) }, "Show answer"));
+  };
+  draw(false);
+  return h("div", { class: "blunder-card" },
+    h("div", { class: "meta" },
+      h("span", {}, `Move ${r.move_no}${dots} ${r.side} to play`),
+      h("span", {}, GIVEAWAYS[kind].tag(r))),
+    boardBox, answer,
+    h("div", { class: "meta", style: "margin-top:8px;margin-bottom:0" },
+      h("span", {}, `${date(r.played_at)} · ${r.result}${r.termination ? ", " + r.termination : ""}`),
+      h("button", { class: "icon", onclick: () => openGame(r.uuid, r.ply) }, "Open")));
+}
+
+let giveawayKind = "wins";
+
+async function renderGiveaways(view) {
+  const params = filterParams();
+  const data = await api("/api/giveaways", params);
+  view.replaceChildren();
+  const { games, total, recent, previous, window: size } = data;
+  if (!games.length) {
+    view.append(h("div", { class: "empty" },
+      "No analyzed games match these filters. Hit Analyze and come back."));
+    return;
+  }
+
+  const change = (key, format) => {
+    if (!previous || recent[key] === null || previous[key] === null) {
+      return `needs ${size * 2} games to compare`;
+    }
+    const now = recent[key], before = previous[key];
+    const was = `was ${format(before)} in the ${size} games before`;
+    // These are counts of rare events, so small moves mean nothing.
+    if (Math.abs(now - before) <= before * 0.1) return `about the same, ${was}`;
+    const better = now < before;
+    return h("span", { style: `color:var(${better ? "--good" : "--critical"})` },
+      `${better ? "▼ better" : "▲ worse"}, ${was}`);
+  };
+  const whole = (v) => pct(v, 0), two = (v) => num(v, 2);
+  const last = `last ${recent.games} games`;
+  view.append(h("div", { class: "kpis", style: "margin-bottom:16px" },
+    kpi(`Winning positions not won, ${last}`, whole(recent.wins_rate), change("wins_rate", whole)),
+    kpi(`Bad replies to an opponent error, ${last}`, whole(recent.replies_rate), change("replies_rate", whole)),
+    kpi(`Missed mates per game, ${last}`, two(recent.mates_rate), change("mates_rate", two))));
+
+  const chart = (key, name, axis, detail) => gameTrendChart({
+    games, window: size, label: name, average: (g) => g[key],
+    format: axis, detail, narrow: true,
+  });
+  const col = (title, note, body) => h("div", { class: "col-4" }, card(title, note, body));
+  view.append(h("div", { class: "grid" },
+    col("Thrown wins",
+      `You had an 80% win chance or more in ${total.had_win} games, and did not win ${total.threw_win} of them.`,
+      chart("wins_rate", "Thrown wins", whole,
+        (g) => (g.threw_win ? "winning position, not won" : g.had_win ? "winning position, won" : "no winning position"))),
+    col("Missed punishments",
+      `Your opponent erred before ${total.replies} of your moves. You blundered on ${total.bad_replies} of them.`,
+      chart("replies_rate", "Missed punishments", whole,
+        (g) => `${g.bad_replies} of ${g.replies} chances missed`)),
+    col("Missed mates",
+      `${total.missed_mates} moves let go of a forced mate in 3 or less.`,
+      chart("mates_rate", "Missed mates", two,
+        (g) => `${g.missed_mates} missed in this game`))));
+
+  const bar = h("div", { class: "kindbar" });
+  const note = h("div", { style: "font-size:12px;color:var(--text-muted);margin-bottom:14px" });
+  const list = h("div", {});
+  async function showList(kind) {
+    giveawayKind = kind;
+    for (const b of bar.children) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+    note.textContent = GIVEAWAYS[kind].note + " Newest games first.";
+    fill(list, h("div", { class: "empty" }, h("span", { class: "spinner" })));
+    let body;
+    try {
+      const { rows } = await api("/api/giveaway-positions", { ...params, kind });
+      body = rows.length
+        ? h("div", { class: "blunder-grid" }, rows.map((r) => practiceCard(r, kind)))
+        : h("div", { class: "empty" }, "None of these. Nice.");
+    } catch (err) {
+      body = h("div", { class: "empty" }, "Could not load: " + err.message);
+    }
+    // A slower answer for a list you already left must not replace this one.
+    if (giveawayKind === kind) fill(list, body);
+  }
+  for (const [kind, info] of Object.entries(GIVEAWAYS)) {
+    bar.append(h("button", { dataset: { kind }, onclick: () => showList(kind) }, info.title));
+  }
+  add(view, bar, note, list);
+  await showList(giveawayKind);
 }
 
 async function renderMistakes(view) {
@@ -757,6 +898,7 @@ async function renderGames(view) {
 const TABS = {
   overview: renderOverview,
   progress: renderProgress,
+  giveaways: renderGiveaways,
   mistakes: renderMistakes,
   openings: renderOpenings,
   blunders: renderBlunders,
@@ -978,7 +1120,7 @@ function evalChart(moves, playerColor, onPick) {
   return wrap;
 }
 
-async function openGame(uuid) {
+async function openGame(uuid, ply) {
   const dlg = $("#dlg-game");
   $("#g-body").replaceChildren(h("div", { class: "empty" }, h("span", { class: "spinner" })));
   dlg.showModal();
@@ -1013,10 +1155,10 @@ async function openGame(uuid) {
   const counter = h("span", { class: "counter" });
   const btn = (label, title, target) =>
     h("button", { class: "icon", title, onclick: () => show(target()) }, label);
-  const btnFirst = btn("⏮", "First move (Home)", () => 0);
-  const btnPrev = btn("◀", "Previous move (left arrow)", () => selected - 1);
-  const btnNext = btn("▶", "Next move (right arrow)", () => selected + 1);
-  const btnLast = btn("⏭", "Last move (End)", () => moves.length - 1);
+  const btnFirst = btn("«", "First move (Home)", () => 0);
+  const btnPrev = btn("‹", "Previous move (left arrow)", () => selected - 1);
+  const btnNext = btn("›", "Next move (right arrow)", () => selected + 1);
+  const btnLast = btn("»", "Last move (End)", () => moves.length - 1);
   const nav = h("div", { class: "boardnav" },
     btnFirst, btnPrev, counter, btnNext, btnLast);
 
@@ -1245,9 +1387,9 @@ async function openGame(uuid) {
     h("div", { class: "gamebody" }, topBand, colChart, colMoves, aiPanel),
     symbolKey());
 
-  // Open on your worst move if there is one, otherwise the final position.
+  // Open on the requested move, then your worst move, then the final position.
   const firstBlunder = moves.findIndex((m) => m.is_player && m.judgment === "blunder");
-  show(firstBlunder === -1 ? moves.length - 1 : firstBlunder);
+  show(ply ? ply - 1 : firstBlunder === -1 ? moves.length - 1 : firstBlunder);
   renderAI();
 }
 

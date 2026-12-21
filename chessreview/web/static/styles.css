@@ -313,7 +313,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------- chessboard - */
 
-.board-wrap { position: relative; width: 100%; container-type: inline-size; }
+.board-wrap { position: relative; width: 100%; }
 .board-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 /* Rows must be explicit. Without grid-template-rows they auto-size to their
    content, so a rank with no pieces collapses and the board stops being square. */
@@ -327,23 +327,18 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   overflow: hidden;
   border: 1px solid var(--border);
 }
-/* Sized against the board, not the viewport, so a small card and the big
-   dialog board both get pieces that fill their square the same way. */
 .board div {
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  font-size: 26px;
-  font-size: 8.4cqw;
-  line-height: 1;
+  min-height: 0;
 }
 .board div.l { background: var(--board-light); }
 .board div.d { background: var(--board-dark); }
 .board div.hl { box-shadow: inset 0 0 0 3px var(--warning); }
 .board div.hl2 { box-shadow: inset 0 0 0 3px var(--good); }
-.board .piece-w { color: #fff; text-shadow: 0 0 1px #000, 0 1px 2px rgba(0,0,0,0.5); }
-.board .piece-b { color: #1a1a19; text-shadow: 0 0 1px #fff; }
+.board .piece { display: block; width: 94%; height: 94%; }
 
 .explainrow { display: flex; gap: 8px; margin-top: 12px; }
 .explain { margin-top: 10px; font-size: 13px; line-height: 1.55; }
@@ -393,7 +388,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .symbolkey .keynote { margin-top: 10px; color: var(--text-muted); line-height: 1.45; }
 
 .boardnav { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
-.boardnav button { padding: 5px 11px; line-height: 1; }
+.boardnav button { padding: 4px 14px 7px; font-size: 20px; line-height: 1; }
 .boardnav .counter {
   flex: 1;
   text-align: center;
@@ -402,6 +397,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   font-variant-numeric: tabular-nums;
 }
 
+.kindbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 24px 0 8px; }
+.kindbar button[aria-pressed="true"] { border-color: var(--series-1); color: var(--series-1); font-weight: 550; }
 .blunder-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .blunder-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow); }
 .blunder-card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--text-secondary); }
@@ -665,13 +662,16 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top
 #dlg-game .body {
   height: calc(90vh - 62px);
   max-height: none;
-  overflow: hidden;
+  overflow: hidden auto;
   display: flex;
   flex-direction: column;
 }
 #dlg-game .gamebody {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 0;
+  /* The board (same size as .boardcol), its caption, and a floor for the move
+     list. On a short window the body scrolls to the symbol key instead of
+     letting the key cover the moves. */
+  min-height: calc(clamp(240px, 90vh - 472px, 560px) + 340px);
   grid-template-rows: auto minmax(0, 1fr);
 }
 #dlg-game .col-chart,
@@ -693,6 +693,8 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top
 @media (max-width: 1300px) {
   /* Two columns and a wrapped AI panel need the page to scroll again. */
   #dlg-game .body { height: auto; max-height: calc(90vh - 62px); overflow: auto; }
-  #dlg-game .gamebody { grid-template-rows: auto auto auto; }
+  /* Full height, never squeezed: a shrunken grid spills over the symbol key. */
+  #dlg-game .gamebody { flex: none; min-height: 0; grid-template-rows: none; }
+  #dlg-game .col-chart, #dlg-game .col-moves { max-height: none; }
   #dlg-game .col-moves .movelist { max-height: 420px; }
 }

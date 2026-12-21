@@ -392,6 +392,107 @@ def progress(conn, f, window=20):
     }
 
 
+# A position counts as winning from this win probability (about +3.8 pawns).
+WINNING = 80.0
+# Longer mates are engine trivia: the move that "loses" one usually still wins.
+SHORT_MATE = 3
+
+MISSED_MATE = f"""(m.mate_before BETWEEN 1 AND {SHORT_MATE}
+    AND (m.mate_after IS NULL OR m.mate_after <= 0))"""
+OPP_ERRED = "COALESCE(o.judgment IN ('mistake', 'blunder'), 0)"
+
+
+def giveaways(conn, f, window=50):
+    """Points that were on the board and got away, per game and as rates.
+
+    wins:    games where you had a winning position, and how many you did not win
+    replies: your moves right after an opponent mistake or blunder, and how many
+             of those were blunders
+    mates:   moves that let go of a forced mate in 3 or less
+
+    Each game carries the rate over the last `window` games. The rates start at
+    game 10 (or at `window`, if smaller).
+    """
+    where, params = f.where(alias="g", analyzed_only=True)
+    rows = _rows(conn.execute(
+        f"""SELECT g.uuid, g.played_at, g.time_class, g.result, g.termination,
+                   g.opening, MAX(m.winp_before) peak,
+                   SUM({OPP_ERRED}) replies,
+                   SUM({OPP_ERRED} AND m.judgment = 'blunder') bad_replies,
+                   SUM({MISSED_MATE}) missed_mates
+            FROM games g
+            JOIN moves m ON m.game_uuid = g.uuid AND +m.is_player = 1
+            LEFT JOIN moves o ON o.game_uuid = m.game_uuid AND o.ply = m.ply - 1
+            WHERE {where}
+            GROUP BY g.uuid ORDER BY g.played_at, g.uuid""",
+        params,
+    ))
+    for row in rows:
+        row["had_win"] = int(row["peak"] >= WINNING)
+        row["threw_win"] = int(row["had_win"] and row["result"] != "win")
+        row["missed_mates"] = row["missed_mates"] or 0
+
+    def rates(chunk):
+        total = {k: sum(r[k] for r in chunk) for k in
+                 ("had_win", "threw_win", "replies", "bad_replies", "missed_mates")}
+        return {
+            "games": len(chunk), **total,
+            "wins_rate": (total["threw_win"] * 100.0 / total["had_win"]
+                          if total["had_win"] else None),
+            "replies_rate": (total["bad_replies"] * 100.0 / total["replies"]
+                             if total["replies"] else None),
+            "mates_rate": total["missed_mates"] / len(chunk),
+        }
+
+    for i, row in enumerate(rows):
+        chunk = rows[max(0, i + 1 - window):i + 1]
+        rolling = rates(chunk) if len(chunk) >= min(10, window) else {}
+        for key in ("wins_rate", "replies_rate", "mates_rate"):
+            row[key] = rolling.get(key)
+
+    return {
+        "window": window,
+        "games": rows,
+        "total": rates(rows) if rows else None,
+        "recent": rates(rows[-window:]) if rows else None,
+        "previous": (rates(rows[-2 * window:-window])
+                     if len(rows) >= 2 * window else None),
+    }
+
+
+def giveaway_positions(conn, f, kind="wins", limit=24):
+    """The positions behind one `giveaways` number, most recent game first.
+
+    For `wins` this is your last move from a winning position. Games where that
+    move was fine (you ran out of time, for example) have nothing to practice
+    and are left out.
+    """
+    where, params = f.where(alias="g", analyzed_only=True)
+    if kind == "wins":
+        extra = f"""g.result != 'win' AND m.winp_loss >= 5 AND m.ply = (
+            SELECT MAX(w.ply) FROM moves w WHERE w.game_uuid = g.uuid
+            AND +w.is_player = 1 AND w.winp_before >= {WINNING})"""
+    elif kind == "replies":
+        extra = f"{OPP_ERRED} AND m.judgment = 'blunder'"
+    elif kind == "mates":
+        extra = MISSED_MATE
+    else:
+        raise ValueError(f"unknown kind: {kind}")
+    return _rows(conn.execute(
+        f"""SELECT g.uuid, g.color, g.result, g.termination, g.opening,
+                   g.played_at, g.time_class, m.ply, m.move_no, m.side, m.san,
+                   m.uci, m.best_san, m.best_uci, m.winp_before, m.winp_after,
+                   m.winp_loss, m.mate_before, m.fen_before,
+                   o.san opp_san, o.uci opp_uci
+            FROM games g
+            JOIN moves m ON m.game_uuid = g.uuid AND +m.is_player = 1
+            LEFT JOIN moves o ON o.game_uuid = m.game_uuid AND o.ply = m.ply - 1
+            WHERE {where} AND {extra}
+            ORDER BY g.played_at DESC, m.ply DESC LIMIT ?""",
+        params + [limit],
+    ))
+
+
 def games(conn, f, limit=50, offset=0, result=None, analyzed=None):
     where, params = f.where()
     if result:

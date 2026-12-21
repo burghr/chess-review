@@ -238,6 +238,19 @@ def api_progress(conn=Depends(get_conn), f=Depends(get_filters),
     return stats.progress(conn, f, window=window)
 
 
+@app.get("/api/giveaways")
+def api_giveaways(conn=Depends(get_conn), f=Depends(get_filters),
+                  window: int = Query(50, ge=1, le=500)):
+    return stats.giveaways(conn, f, window=window)
+
+
+@app.get("/api/giveaway-positions")
+def api_giveaway_positions(conn=Depends(get_conn), f=Depends(get_filters),
+                           kind: str = Query("wins", pattern="^(wins|replies|mates)$"),
+                           limit: int = Query(24, ge=1, le=200)):
+    return {"rows": stats.giveaway_positions(conn, f, kind=kind, limit=limit)}
+
+
 @app.get("/api/games")
 def api_games(conn=Depends(get_conn), f=Depends(get_filters), limit: int = 50,
               offset: int = 0, result: str | None = None,

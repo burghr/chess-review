@@ -30,10 +30,12 @@ activate.
 ```
 
 Sync and analyze run as background jobs from the header buttons, and a scheduler
-fires a sync every hour on its own. Everything the CLI reports is on one of six
-tabs: Overview, Progress, Mistakes, Openings, Blunders, Games. The Progress tab
+fires a sync every hour on its own. Everything the CLI reports is on one of seven
+tabs: Overview, Progress, Giveaways, Mistakes, Openings, Blunders, Games. The Progress tab
 plots blunders and ACPL for each game with a 20-game average, so you can see
-whether they are falling. The Blunders tab draws each
+whether they are falling. The Giveaways tab tracks winning positions you did not
+win, blunders right after an opponent error, and missed mates in 3 or less, with
+the positions as puzzles that hide the answer. The Blunders tab draws each
 position on a board with your move highlighted in yellow and the engine's in
 green, and clicking any game opens a win-probability graph you can scrub to walk
 the position move by move.
@@ -373,3 +375,8 @@ shows a full `summary` and an empty `mistakes` until `analyze` catches up.
 The CLI and the web API share one implementation of every report, in `stats.py`.
 `reports.py` only formats terminal tables and `web/app.py` only serves JSON, so
 adding a question means adding it once.
+
+## Credits
+
+The chess pieces are by [Colin M.L. Burnett](https://en.wikipedia.org/wiki/User:Cburnett)
+(GFDL, BSD, and GPL), taken from [python-chess](https://github.com/niklasf/python-chess).
