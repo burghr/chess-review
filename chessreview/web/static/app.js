@@ -495,7 +495,7 @@ async function renderOverview(view) {
   const grid = h("div", { class: "grid" });
 
   grid.append(h("div", { class: "col-8" },
-    card("Rating over time", "Daily average per time control, rated games only.",
+    card("Rating over time", "Your rating after the last game of each day, rated games only.",
       ratings.series.length
         ? lineChart({
             series: ratings.series.map((ser) => ({

@@ -186,12 +186,18 @@ def summary(conn, f):
 
 
 def rating_series(conn, f, bucket="day"):
-    """Daily average rating per time class, for the trend line."""
+    """Rating after the last game of each day, per time class.
+
+    The closing rating, not the day's average: after a long session the average
+    can sit far below the rating you finished on, and the end of the line must
+    show your current rating. With MAX(played_at) in the select, SQLite takes
+    the bare my_rating from the row of the last game.
+    """
     where, params = f.where()
     fmt = {"day": "%Y-%m-%d", "week": "%Y-%m-%d", "month": "%Y-%m"}[bucket]
     rows = _rows(conn.execute(
         f"""SELECT time_class, strftime('{fmt}', played_at, 'unixepoch') date,
-                   AVG(my_rating) rating, COUNT(*) games
+                   MAX(played_at) last_at, my_rating rating, COUNT(*) games
             FROM games WHERE {where} AND rated = 1 AND my_rating IS NOT NULL
             GROUP BY time_class, date ORDER BY date""",
         params,
