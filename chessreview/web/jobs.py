@@ -92,6 +92,8 @@ class Settings:
 
 
 class JobRunner:
+    OPPONENT_BATCH = 300
+
     def __init__(self, settings: Settings):
         self.settings = settings
         self.queue = queue.Queue()
@@ -186,9 +188,13 @@ class JobRunner:
                     result = self._do_fetch(conn, job_id, params)
                 elif kind == "analyze":
                     result = self._do_analyze(conn, job_id, params)
+                elif kind == "opponents":
+                    result = self._do_opponents(conn, job_id, params)
                 elif kind == "sync":
                     result = self._do_fetch(conn, job_id, params)
-                    result.update(self._do_analyze(conn, job_id, params))
+                    result.update(self._do_opponents(conn, job_id, params))
+                    if not self.cancel_flag.is_set():
+                        result.update(self._do_analyze(conn, job_id, params))
                 else:
                     raise ValueError(f"unknown job kind {kind!r}")
                 status = "cancelled" if self.cancel_flag.is_set() else "done"
@@ -213,6 +219,8 @@ class JobRunner:
             bits.append(f"{result['new_games']} new game(s)")
         if "analyzed" in result:
             bits.append(f"{result['analyzed']} analyzed")
+        if result.get("newly_banned"):
+            bits.append(f"{result['newly_banned']} opponent(s) newly banned")
         if result.get("failed"):
             bits.append(f"{result['failed']} failed")
         return ", ".join(bits) or "nothing to do"
@@ -258,6 +266,31 @@ class JobRunner:
         new_games, month_count = fetch_mod.fetch(
             conn, player, since=params.get("since"), progress=progress)
         return {"player": player, "new_games": new_games, "months": month_count}
+
+    def _do_opponents(self, conn, job_id, params):
+        """Check opponent accounts for cheating bans.
+
+        A sync checks at most `OPPONENT_BATCH` accounts, so a first run over a
+        long game history does not hold up the analysis for an hour. The rest
+        come on the next syncs.
+        """
+        player = self._player(conn, params)
+        limit = params.get("opponent_limit", self.OPPONENT_BATCH)
+        self._progress(conn, job_id, "checking opponent accounts", 0, 0)
+
+        def progress(done, total, name, status):
+            self._progress(conn, job_id,
+                           f"checked opponent {done}/{total}", done, total)
+
+        try:
+            checked, banned = fetch_mod.check_opponents(
+                conn, player, limit=limit, progress=progress,
+                should_stop=self.cancel_flag.is_set)
+        except fetch_mod.FetchError as exc:
+            # A ban check is extra information. It must not fail the sync.
+            return {"opponents_checked": 0, "newly_banned": 0,
+                    "opponents_error": str(exc)}
+        return {"opponents_checked": checked, "newly_banned": banned}
 
     def _do_analyze(self, conn, job_id, params):
         player = self._player(conn, params)

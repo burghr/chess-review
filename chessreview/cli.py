@@ -11,7 +11,7 @@ from rich.progress import (BarColumn, Progress, SpinnerColumn, TextColumn,
 from rich.table import Table
 
 from . import analyze as analyze_mod
-from . import db, explain, fetch as fetch_mod, pgnimport, reports
+from . import db, explain, fetch as fetch_mod, pgnimport, reports, stats
 
 console = Console()
 
@@ -174,6 +174,55 @@ def cmd_report(conn, args):
             reports.trend(conn, f, console, bucket=args.bucket)
         if i < len(names) - 1:
             console.print()
+
+
+def cmd_banned(conn, args):
+    f = _filters(conn, args)
+    if args.check:
+        todo = len(fetch_mod.opponents_to_check(conn, f.player, limit=args.check_limit))
+        console.print(f"Checking [bold]{todo}[/bold] opponent account(s) on Chess.com ...")
+        with Progress(SpinnerColumn(), TextColumn("{task.description}"), BarColumn(),
+                      TextColumn("{task.completed}/{task.total}"),
+                      console=console) as prog:
+            task = prog.add_task("checking", total=todo)
+
+            def progress(done, total, name, status):
+                if status == fetch_mod.BANNED_STATUS:
+                    prog.console.print(f"[red]banned:[/red] {name}")
+                prog.update(task, completed=done)
+
+            checked, newly = fetch_mod.check_opponents(
+                conn, f.player, limit=args.check_limit, progress=progress)
+        console.print(f"{checked} checked, [red]{newly} newly banned[/red].")
+
+    data = stats.banned_opponents(conn, f, limit=args.limit)
+    t = data["totals"]
+    console.print(f"[dim]{f.describe()}[/dim]")
+    if not t["checked"]:
+        console.print("No opponents checked yet. Run: chess-review banned --check")
+        return
+    share = f" ({t['share']:.1f}% of the opponents checked)" if t["share"] is not None else ""
+    console.print(
+        f"[bold]{t['banned']}[/bold] opponent(s) banned for cheating{share}, "
+        f"in {t['banned_games']} game(s): {t['wins']}W {t['losses']}L {t['draws']}D.")
+    if t["unchecked"]:
+        console.print(f"[yellow]{t['unchecked']} of {t['opponents']} opponents "
+                      f"not checked yet.[/yellow]")
+    if not data["rows"]:
+        return
+    table = Table(title="Opponents banned for cheating")
+    for col, kw in (("Opponent", {}), ("Games", {"justify": "right"}),
+                    ("W/L/D", {"justify": "right"}), ("Rating", {"justify": "right"}),
+                    ("Last game", {}), ("Ban found", {})):
+        table.add_column(col, **kw)
+    day = lambda ts: (datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+                      if ts else "-")
+    for r in data["rows"]:
+        table.add_row(r["username"], str(r["games"]),
+                      f"{r['wins']}/{r['losses']}/{r['draws']}",
+                      str(r["last_rating"] or "-"), day(r["last_played"]),
+                      day(r["banned_seen"]))
+    console.print(table)
 
 
 def cmd_games(conn, args):
@@ -346,6 +395,15 @@ def build_parser():
     _add_filters(g)
     g.add_argument("--limit", type=int, default=25)
     g.set_defaults(func=cmd_games)
+
+    b = sub.add_parser("banned", help="opponents banned by Chess.com for cheating")
+    _add_filters(b)
+    b.add_argument("--check", action="store_true",
+                   help="first check opponent accounts on Chess.com")
+    b.add_argument("--check-limit", type=int,
+                   help="max accounts to check this run (default: all due)")
+    b.add_argument("--limit", type=int, default=100, help="rows in the list")
+    b.set_defaults(func=cmd_banned)
 
     e = sub.add_parser("explain", help="ask Claude why a move was bad")
     e.add_argument("game", help="index from `games`, uuid, or Chess.com URL")

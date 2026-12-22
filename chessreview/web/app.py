@@ -149,12 +149,13 @@ def list_jobs(conn=Depends(get_conn), limit: int = 20):
 def create_job(body: dict | None = None):
     body = body or {}
     kind = body.get("kind", "sync")
-    if kind not in ("sync", "fetch", "analyze"):
-        raise HTTPException(400, "kind must be sync, fetch, or analyze")
+    if kind not in ("sync", "fetch", "analyze", "opponents"):
+        raise HTTPException(400, "kind must be sync, fetch, analyze, or opponents")
     if runner.busy():
         raise HTTPException(409, "a job is already running")
     params = {k: v for k, v in body.items()
-              if k in ("player", "since", "limit", "depth", "reanalyze")
+              if k in ("player", "since", "limit", "depth", "reanalyze",
+                       "opponent_limit")
               and v is not None}
     return {"id": runner.enqueue(kind, trigger="manual", params=params)}
 
@@ -224,6 +225,12 @@ def api_sessions(conn=Depends(get_conn), f=Depends(get_filters), gap: int = 60):
 @app.get("/api/opponents")
 def api_opponents(conn=Depends(get_conn), f=Depends(get_filters)):
     return {"rows": stats.opponents(conn, f)}
+
+
+@app.get("/api/banned")
+def api_banned(conn=Depends(get_conn), f=Depends(get_filters),
+               limit: int = Query(100, ge=1, le=1000)):
+    return stats.banned_opponents(conn, f, limit=limit)
 
 
 @app.get("/api/trend")

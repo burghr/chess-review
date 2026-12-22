@@ -470,10 +470,11 @@ function moveArrows(uci, bestUci) {
 
 async function renderOverview(view) {
   const params = filterParams();
-  const [summary, ratings, trend] = await Promise.all([
+  const [summary, ratings, trend, banned] = await Promise.all([
     api("/api/summary", params),
     api("/api/ratings", { ...params, bucket: "day" }),
     api("/api/trend", { ...params, bucket: "month" }),
+    api("/api/banned", params),
   ]);
   const t = summary.totals;
   view.replaceChildren();
@@ -542,7 +543,52 @@ async function renderOverview(view) {
         { title: "Share", num: true, render: (r) => pct(r.share, 0) },
       ], summary.endings))));
 
+  grid.append(h("div", { class: "col-12" }, bannedCard(banned)));
+
   view.append(grid);
+}
+
+/* Opponents that Chess.com closed for fair-play violations. Bans usually come
+   weeks after the game, so the sync checks each account again every 7 days. */
+function bannedCard(data) {
+  const t = data.totals;
+  const note = t.unchecked
+    ? `${t.checked} of ${t.opponents} opponents checked so far. Each sync checks up to 300 more.`
+    : `All ${t.opponents} opponents checked${t.last_checked ? `, last ${ago(t.last_checked)}` : ""}. Open accounts get a new check every 7 days.`;
+  const check = h("button", {
+    onclick: async () => {
+      try {
+        await post("/api/jobs", { kind: "opponents" });
+        pollJobs.wasRunning = true;
+        toast("Opponent check queued");
+        pollJobs();
+      } catch (err) { toast(err.message, true); }
+    },
+  }, "Check opponents now");
+
+  return card("Opponents banned for cheating", note,
+    h("div", { class: "kpis", style: "margin-bottom:16px" },
+      kpi("Banned opponents", int(t.banned),
+        t.share === null ? "no checks yet" : `${pct(t.share)} of the opponents checked`, true),
+      kpi("Games against them", int(t.banned_games),
+        t.games ? `${pct((t.banned_games * 100) / t.games)} of your games` : null),
+      kpi("Your result", `${t.wins}W ${t.losses}L ${t.draws}D`, "against banned opponents")),
+    data.rows.length
+      ? table([
+          { title: "Opponent", render: (r) => h("a", {
+              href: `https://www.chess.com/member/${encodeURIComponent(r.username)}`,
+              target: "_blank", rel: "noopener",
+              onclick: (ev) => ev.stopPropagation(),
+            }, r.username) },
+          { title: "Games", num: true, render: (r) => r.games },
+          { title: "W / L / D", num: true, render: (r) => `${r.wins} / ${r.losses} / ${r.draws}` },
+          { title: "Rating", num: true, render: (r) => int(r.last_rating) },
+          { title: "Last game", render: (r) => date(r.last_played) },
+          { title: "Ban found", render: (r) => date(r.banned_seen) },
+        ], data.rows, { onRow: (r) => openGame(r.last_uuid) })
+      : h("div", { class: "empty" },
+          t.checked ? "No banned opponents in these games." : "No opponents checked yet."),
+    h("div", { style: "margin-top:12px" }, check));
 }
 
 async function renderProgress(view) {

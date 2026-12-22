@@ -204,3 +204,93 @@ def fetch(conn, player, since=None, refetch=False, rules="chess", progress=None)
             progress(url, len(games), kept)
 
     return new_games, months
+
+
+# --------------------------------------------------------------------------- #
+# opponent account status
+# --------------------------------------------------------------------------- #
+
+# The status Chess.com gives an account that it closed for cheating. Other
+# closures ("closed", "closed:abuse") are not cheating, so they do not count.
+BANNED_STATUS = "closed:fair_play_violations"
+
+# Bans usually come days or weeks after the game. An account that was open at
+# the last check gets a new check after this many days.
+RECHECK_DAYS = 7
+
+
+def opponents_to_check(conn, player, recheck_days=RECHECK_DAYS, limit=None):
+    """Opponents with no check yet, then the oldest checks. Bans are final."""
+    cutoff = int(time.time()) - recheck_days * 86400
+    sql = """
+        WITH opp AS (
+            SELECT LOWER(CASE color WHEN 'white' THEN black_username
+                                    ELSE white_username END) username,
+                   MAX(played_at) last_played
+            FROM games WHERE player = ?
+            GROUP BY 1)
+        SELECT opp.username FROM opp
+        LEFT JOIN opponents o ON o.username = opp.username
+        WHERE opp.username IS NOT NULL AND opp.username != ''
+          AND (o.username IS NULL
+               OR (o.status IS NOT ? AND o.checked_at < ?))
+        ORDER BY o.checked_at IS NOT NULL, o.checked_at, opp.last_played DESC
+    """
+    params = [player, BANNED_STATUS, cutoff]
+    if limit:
+        sql += " LIMIT ?"
+        params.append(int(limit))
+    return [r["username"] for r in conn.execute(sql, params)]
+
+
+def player_status(username, session):
+    """The account status from /pub/player, or 'not_found' for a 404."""
+    url = f"{API}/player/{username}"
+    for attempt in range(4):
+        resp = session.get(url, timeout=30)
+        if resp.status_code == 429:
+            time.sleep(min(60, 2 ** (attempt + 1)))
+            continue
+        if resp.status_code in (404, 410):
+            return "not_found"
+        resp.raise_for_status()
+        return resp.json().get("status") or "unknown"
+    raise FetchError(f"rate limited repeatedly on {url}")
+
+
+def check_opponents(conn, player, recheck_days=RECHECK_DAYS, limit=None,
+                    progress=None, should_stop=None):
+    """Check the account status of opponents. Returns (checked, newly_banned).
+
+    Requests go one at a time. The Chess.com API asks for serial access, and a
+    parallel burst only gets 429 responses.
+    """
+    names = opponents_to_check(conn, player, recheck_days, limit)
+    session = _session()
+    checked = newly_banned = 0
+    for i, name in enumerate(names, 1):
+        if should_stop and should_stop():
+            break
+        try:
+            status = player_status(name, session)
+        except requests.RequestException:
+            continue  # try this one again on the next run
+        now = int(time.time())
+        banned = status == BANNED_STATUS
+        before = conn.execute("SELECT status FROM opponents WHERE username = ?",
+                              (name,)).fetchone()
+        if banned and (not before or before["status"] != BANNED_STATUS):
+            newly_banned += 1
+        conn.execute(
+            "INSERT INTO opponents(username, status, checked_at, banned_seen) "
+            "VALUES (?,?,?,?) ON CONFLICT(username) DO UPDATE SET "
+            "status=excluded.status, checked_at=excluded.checked_at, "
+            "banned_seen=COALESCE(opponents.banned_seen, excluded.banned_seen)",
+            (name, status, now, now if banned else None))
+        checked += 1
+        if checked % 20 == 0:
+            conn.commit()
+        if progress:
+            progress(i, len(names), name, status)
+    conn.commit()
+    return checked, newly_banned

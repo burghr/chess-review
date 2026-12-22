@@ -3,7 +3,7 @@
 import os
 import sqlite3
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # CHESS_REVIEW_DB is what the container sets, so honouring it here means
 # `docker compose exec ... python -m chessreview.cli` finds the real database
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS archives (
 -- container restart.
 CREATE TABLE IF NOT EXISTS jobs (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind           TEXT NOT NULL,       -- sync | fetch | analyze
+    kind           TEXT NOT NULL,       -- sync | fetch | analyze | opponents
     status         TEXT NOT NULL,       -- queued | running | done | failed | cancelled
     trigger        TEXT,                -- manual | schedule | startup
     created_at     INTEGER,
@@ -150,6 +150,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_thread
     ON chat_messages(game_uuid, kind, ply, id);
+
+-- Account status of each opponent, from the Chess.com player endpoint. Bans
+-- usually come weeks after the game, so rows are checked again when they get
+-- old. A fair-play closure is final, so those rows are not checked again.
+CREATE TABLE IF NOT EXISTS opponents (
+    username    TEXT PRIMARY KEY,   -- lower case
+    status      TEXT,               -- premium, basic, closed, closed:fair_play_violations,
+                                    -- not_found, ...
+    checked_at  INTEGER,            -- unix seconds of the last check
+    banned_seen INTEGER             -- unix seconds of the first check that saw the ban
+);
 """
 
 

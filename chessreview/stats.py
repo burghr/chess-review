@@ -340,6 +340,59 @@ def opponents(conn, f):
     return _order_by(rows, "bucket", OPP_ORDER)
 
 
+BANNED_STATUS = "closed:fair_play_violations"
+
+OPP_NAME = ("LOWER(CASE games.color WHEN 'white' THEN games.black_username "
+            "ELSE games.white_username END)")
+
+
+def banned_opponents(conn, f, limit=100):
+    """Opponents that Chess.com closed for fair-play violations (cheating).
+
+    With MAX(played_at) in the select, SQLite takes the bare columns
+    (last_uuid, last_rating) from the row of the last game.
+
+    `checked` and `unchecked` count the distinct opponents in the filtered games,
+    so the number is honest while the first checks are still running.
+    """
+    where, params = f.where()
+    totals = dict(conn.execute(
+        f"""SELECT COUNT(DISTINCT {OPP_NAME}) opponents,
+                   COUNT(DISTINCT CASE WHEN o.checked_at IS NOT NULL
+                         THEN {OPP_NAME} END) checked,
+                   COUNT(DISTINCT CASE WHEN o.status = ?
+                         THEN {OPP_NAME} END) banned,
+                   COUNT(*) games,
+                   SUM(o.status = ?) banned_games,
+                   SUM(o.status = ? AND games.result = 'win') wins,
+                   SUM(o.status = ? AND games.result = 'loss') losses,
+                   SUM(o.status = ? AND games.result = 'draw') draws,
+                   MAX(o.checked_at) last_checked
+            FROM games LEFT JOIN opponents o ON o.username = {OPP_NAME}
+            WHERE {where}""",
+        [BANNED_STATUS] * 5 + params,
+    ).fetchone())
+    for key in ("banned_games", "wins", "losses", "draws"):
+        totals[key] = totals[key] or 0
+    totals["unchecked"] = totals["opponents"] - totals["checked"]
+    totals["share"] = (totals["banned"] * 100.0 / totals["checked"]
+                       if totals["checked"] else None)
+
+    rows = _rows(conn.execute(
+        f"""SELECT {OPP_NAME} username, COUNT(*) games,
+                   SUM(result='win') wins, SUM(result='loss') losses,
+                   SUM(result='draw') draws, MAX(played_at) last_played,
+                   games.uuid last_uuid, games.opp_rating last_rating,
+                   o.banned_seen
+            FROM games JOIN opponents o ON o.username = {OPP_NAME}
+            WHERE {where} AND o.status = ?
+            GROUP BY {OPP_NAME}
+            ORDER BY last_played DESC LIMIT ?""",
+        params + [BANNED_STATUS, limit],
+    ))
+    return {"totals": totals, "rows": rows}
+
+
 def trend(conn, f, bucket="month"):
     where, params = f.where()
     fmt = {"month": "%Y-%m", "week": "%Y-W%W", "day": "%Y-%m-%d"}[bucket]

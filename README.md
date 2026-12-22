@@ -30,7 +30,7 @@ activate.
 ```
 
 Sync and analyze run as background jobs from the header buttons, and a scheduler
-fires a sync every hour on its own. Everything the CLI reports is on one of seven
+fires a sync every hour on its own. A sync also checks your opponents for cheating bans. Everything the CLI reports is on one of seven
 tabs: Overview, Progress, Giveaways, Mistakes, Openings, Blunders, Games. The Progress tab
 plots blunders and ACPL for each game with a 20-game average, so you can see
 whether they are falling. The Giveaways tab tracks winning positions you did not
@@ -133,6 +133,24 @@ Every report takes the same filters:
 ./chess-review review 1              # move-by-move with ?? / ? / ?! marks
 ./chess-review report blunders --fens   # FENs to paste into a board
 ```
+
+### Opponents banned for cheating
+
+```bash
+./chess-review banned --check        # check opponent accounts, then report
+./chess-review banned --time-class blitz   # report only, from the last checks
+```
+
+Chess.com gives an account that it closed for cheating the status
+`closed:fair_play_violations` on its public player endpoint. The report counts
+the opponents with that status, the games you played against them, and your
+result in those games. Other closures (inactive, abuse) do not count.
+
+Bans usually come days or weeks after the game. So an open account gets a new
+check every 7 days, and a banned account is never checked again. In the
+dashboard, each sync checks up to 300 accounts, and the Overview tab shows the
+result with a button to check now. The first checks over a long game history
+take a few syncs, and the card shows how many opponents are still unchecked.
 
 ### Why was this move bad?
 
@@ -345,11 +363,12 @@ directly.
 
 ## The database
 
-One SQLite file, `chess.db`, three tables worth knowing. `games` has a row per
+One SQLite file, `chess.db`, four tables worth knowing. `games` has a row per
 game with result, opening, ratings, ACPL and accuracy. `moves` has a row per
 half-move with the eval before and after, the engine's preferred move, the
 centipawn and win-probability loss, the judgment, the phase, the clock reading,
-and the FEN. `jobs` records every sync and analysis run. Query it directly when a
+and the FEN. `jobs` records every sync and analysis run. `opponents` keeps the
+last Chess.com account status of each opponent. Query it directly when a
 report does not cover what you want:
 
 ```sql
